@@ -66,7 +66,7 @@ GROUPS: dict[str, list[str]] = {
     ],
 }
 
-GROUP_COL = "hansen_event_year"
+GROUP_COL = "sample_id"
 
 
 def train_features(df, y, feats, n_classes, groups):
