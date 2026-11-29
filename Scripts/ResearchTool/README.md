@@ -1,5 +1,10 @@
 # Satellite Pipeline Explorer
 
+The root page now opens the user workspace (Stage U1: point selection and history).
+The existing research viewer is available at `/?mode=research` in the local profile.
+See [Docs/USER_MODE.md](Docs/USER_MODE.md) for the Docker demo, resource mounts,
+profile settings, and the U1 acceptance checklist.
+
 Local research viewer for pipeline protection-zone KML and Sentinel-2 L2A
 observations from Copernicus Data Space.
 

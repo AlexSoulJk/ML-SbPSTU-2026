@@ -126,3 +126,70 @@ acceptance report is written to:
 ```text
 Scripts/ResearchScripts/Outputs/pipeline_v2/stages/A/STAGE_REPORT.md
 ```
+
+## Pipeline v2 Stage B
+
+Stage B adds the versioned preparation/review schema and performs two additive,
+idempotent migrations: legacy free-text review reasons to canonical multi-reason
+rows with an initial append-only revision, and one-to-one legacy
+`PreparedEvent` rows for every historical source-event/run context.
+
+The runner keeps configuration in the script instead of CLI arguments:
+
+```powershell
+.\.venv\Scripts\python.exe Scripts\ResearchScripts\run_pipeline_v2_stage_b.py
+```
+
+With `APPLY_TO_WORKING_DATABASE = False` it creates a consistent SQLite backup,
+runs the complete migration on an isolated copy, checks mapping/backfill gates
+and exits without changing the working database. Set the flag to `True` only
+after inspecting the dry-run; the runner repeats the rehearsal before applying
+anything to the working database. Both apply operations are rerun automatically
+and must create zero additional rows.
+
+The consolidated report and task evidence are written to:
+
+```text
+Scripts/ResearchScripts/Outputs/pipeline_v2/stages/B/STAGE_REPORT.md
+Scripts/ResearchScripts/Outputs/pipeline_v2/checkpoints/T06_schema/
+...
+Scripts/ResearchScripts/Outputs/pipeline_v2/checkpoints/T10_legacy_prepared_event_apply/
+```
+
+Historical Pipeline-view remains disabled after Stage B. The new rows only make
+the data ready for Stage C backend APIs; the existing Hansen-event UI continues
+to use the unchanged `SampleEvent` records.
+
+## Pipeline v2 Stage C
+
+Stage C implements the frozen `graph_rule_v2.0` preparation backend. It builds a
+read-only plan from the existing yearly `SampleEvent` rows and local Hansen AOI
+masks, materializes versioned `PreparedEvent` groups idempotently, and leaves all
+source events unchanged. The sample API returns both Pipeline and Hansen
+partitions, eligibility state, and four independent model slots:
+
+- XGBoost `legacy_v1` and `v2`;
+- RemoteCLIP-LogReg `legacy_v1` and `v2`.
+
+The same backend supports append-only prepared-event reviews, merge reviews,
+complete versioned expert partitions, and DB Sync for every new Stage B/C table.
+The runner keeps its apply switch in the script:
+
+```powershell
+.\.venv\Scripts\python.exe Scripts\ResearchScripts\run_pipeline_v2_stage_c.py
+```
+
+`APPLY_TO_WORKING_DATABASE = False` performs the complete rehearsal on isolated
+SQLite copies. The accepted Stage C validation run was then applied with a
+recovery backup; applying the same fingerprint for a second time creates zero
+rows. Evidence is written to:
+
+```text
+Scripts/ResearchScripts/Outputs/pipeline_v2/stages/C/STAGE_REPORT.md
+Scripts/ResearchScripts/Outputs/pipeline_v2/checkpoints/T11_candidate_pipeline_plan/
+Scripts/ResearchScripts/Outputs/pipeline_v2/checkpoints/T12_materialization/
+Scripts/ResearchScripts/Outputs/pipeline_v2/checkpoints/T13_review_partition_sync/
+```
+
+Stage C intentionally has no new UI or acquisition/inference job. Those controls
+belong to Stage D; the existing Hansen-event UI remains unchanged.

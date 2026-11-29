@@ -47,6 +47,7 @@ if __name__ == "__main__":
     if port != args.port:
         print(f"Port {args.port} is busy, using {port} instead.")
     print(f"Open http://{args.host}:{port}")
+    print(f"Research viewer (local profile): http://{args.host}:{port}/?mode=research")
     uvicorn.run(
         "backend.main:app",
         host=args.host,

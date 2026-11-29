@@ -1,4 +1,5 @@
 import { forestState } from "./state.js?v=event-review-flow-1";
+import { resultContext } from "../result_context.js?v=user-u1";
 
 const FALLBACK_SELECT_RADIUS_PX = 32;
 
@@ -271,6 +272,7 @@ function hansenOverlay(detail) {
 }
 
 export function renderForestMap({ samples, nearest, detail, visibility, onSelect, fit = false }) {
+  const context = resultContext(detail, "research");
   const map = getMap();
   if (!map) return;
   ensureForestPanes(map);
@@ -436,7 +438,7 @@ export function renderForestMap({ samples, nearest, detail, visibility, onSelect
     }
 
     if (visibility.aoi) {
-      forestState.layers.aoi = L.geoJSON(detail.geometry.viewer_aoi, {
+      forestState.layers.aoi = L.geoJSON(context.aoi.geometry, {
         pane: "forestShapePane",
         interactive: false,
         style: {

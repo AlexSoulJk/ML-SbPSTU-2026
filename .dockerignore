@@ -1,0 +1,13 @@
+**
+!Scripts/
+!Scripts/ResearchTool/
+!Scripts/ResearchTool/backend/
+!Scripts/ResearchTool/backend/**
+!Scripts/ResearchTool/frontend/
+!Scripts/ResearchTool/frontend/**
+!Scripts/ResearchTool/requirements.txt
+!Scripts/ResearchTool/Dockerfile
+!Scripts/ResearchTool/requirements-user.txt
+!Scripts/ResearchTool/requirements-common.txt
+**/__pycache__/
+**/*.pyc

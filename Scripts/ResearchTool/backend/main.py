@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -37,13 +37,17 @@ from .config import (
     ensure_directories,
     load_dotenv,
 )
-from .forest.database import init_forest_database
-from .forest.routes import router as forest_router
+from .user_mode.runtime import RuntimeSettings
+from .user_mode.storage import UserStore
+from .user_mode.routes import router as user_router
 from .geometry import geometry_payload, stable_geometry_id
 from .kml_loader import kml_document_to_api, parse_kml_file, parse_kml_text
 
 
 app = FastAPI(title="Satellite Pipeline Explorer", version="0.1.0")
+runtime = RuntimeSettings.from_environment()
+app.state.runtime = runtime
+app.state.user_store = UserStore(runtime.database_path)
 S2_PREVIEW_VIEWS = ["rgb", "false_color", "ndvi", "ndmi"]
 
 
@@ -83,21 +87,62 @@ def copy_default_kml_if_needed() -> None:
 
 @app.on_event("startup")
 def startup() -> None:
-    ensure_directories()
     load_dotenv()
-    copy_default_kml_if_needed()
-    init_forest_database()
+    app.state.user_store.initialize()
+    runtime.cache_dir.mkdir(parents=True, exist_ok=True)
+    if runtime.research_enabled:
+        from .forest.database import init_forest_database
+
+        ensure_directories()
+        copy_default_kml_if_needed()
+        init_forest_database()
 
 
 app.mount("/frontend", StaticFiles(directory=FRONTEND_DIR), name="frontend")
-app.mount("/cache/previews", StaticFiles(directory=PREVIEW_CACHE_DIR), name="previews")
-app.mount("/cache/forest", StaticFiles(directory=FOREST_CACHE_DIR), name="forest-cache")
-app.include_router(forest_router)
+app.mount("/cache/user", StaticFiles(directory=runtime.cache_dir, check_dir=False), name="user-cache")
+app.include_router(user_router)
+if runtime.research_enabled:
+    from .forest.routes import router as forest_router
+
+    app.mount("/cache/previews", StaticFiles(directory=PREVIEW_CACHE_DIR, check_dir=False), name="previews")
+    app.mount("/cache/forest", StaticFiles(directory=FOREST_CACHE_DIR, check_dir=False), name="forest-cache")
+    app.include_router(forest_router)
+
+
+@app.middleware("http")
+async def enforce_runtime_profile(request, call_next):
+    path = request.url.path
+    public_api = path in {"/api/health", "/api/runtime"} or path.startswith("/api/user/")
+    if not runtime.research_enabled and (
+        (path.startswith("/api/") and not public_api)
+        or (path.startswith("/cache/") and not path.startswith("/cache/user/"))
+    ):
+        return JSONResponse(status_code=404, content={"detail": "Раздел недоступен в пользовательском режиме"})
+    response = await call_next(request)
+    if path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.get("/")
-def index() -> FileResponse:
-    return FileResponse(FRONTEND_DIR / "index.html")
+def index(mode: str = "user") -> FileResponse:
+    if mode not in {"user", "research"}:
+        raise HTTPException(status_code=400, detail="Неизвестный режим")
+    if mode == "research" and not runtime.research_enabled:
+        raise HTTPException(status_code=404, detail="Исследовательский режим доступен в локальном запуске")
+    return FileResponse(FRONTEND_DIR / ("index.html" if mode == "research" else "user.html"))
+
+
+@app.get("/api/runtime")
+def runtime_configuration() -> dict[str, Any]:
+    return {
+        "profile": runtime.profile,
+        "research_enabled": runtime.research_enabled,
+        "analysis_enabled": False,
+        "stage": "U1",
+        "aoi_size_m": 2000,
+        "cache_ttl_days": 7,
+    }
 
 
 @app.get("/api/health")
@@ -109,7 +154,7 @@ def health() -> dict[str, Any]:
     }
 
 
-@app.get("/api/kml/default")
+@app.get("/api/kml/default", include_in_schema=runtime.research_enabled)
 def default_kml() -> dict[str, Any]:
     if not DEFAULT_KML_PATH.exists():
         raise HTTPException(status_code=404, detail="Default KML file was not found.")
@@ -119,7 +164,7 @@ def default_kml() -> dict[str, Any]:
     return payload
 
 
-@app.post("/api/kml/parse")
+@app.post("/api/kml/parse", include_in_schema=runtime.research_enabled)
 def parse_kml(request: KmlParseRequest) -> dict[str, Any]:
     try:
         document = parse_kml_text(request.text)
@@ -130,7 +175,7 @@ def parse_kml(request: KmlParseRequest) -> dict[str, Any]:
     return payload
 
 
-@app.post("/api/geometry/segments")
+@app.post("/api/geometry/segments", include_in_schema=runtime.research_enabled)
 def segments(request: GeometryRequest) -> dict[str, Any]:
     try:
         payload = geometry_payload(
@@ -151,7 +196,7 @@ def segments(request: GeometryRequest) -> dict[str, Any]:
     return payload
 
 
-@app.post("/api/sentinel2/observations")
+@app.post("/api/sentinel2/observations", include_in_schema=runtime.research_enabled)
 def sentinel2_observations(request: ObservationRequest) -> dict[str, Any]:
     try:
         observations = best_s2_observations(
@@ -218,7 +263,7 @@ def sentinel2_preview_cache_status(
     }
 
 
-@app.post("/api/sentinel2/previews")
+@app.post("/api/sentinel2/previews", include_in_schema=runtime.research_enabled)
 def sentinel2_previews(request: PreviewRequest) -> dict[str, Any]:
     width, height = pixel_size_for_bbox(request.bbox)
     try:
@@ -253,7 +298,7 @@ def sentinel2_previews(request: PreviewRequest) -> dict[str, Any]:
     }
 
 
-@app.get("/api/cache/summary")
+@app.get("/api/cache/summary", include_in_schema=runtime.research_enabled)
 def cache_summary() -> dict[str, Any]:
     preview_count = len(list(PREVIEW_CACHE_DIR.glob("*.png")))
     source_count = len(list((PREVIEW_CACHE_DIR.parent / "sentinel2").glob("*.tif")))
@@ -265,7 +310,7 @@ def cache_summary() -> dict[str, Any]:
     }
 
 
-@app.get("/api/debug/config")
+@app.get("/api/debug/config", include_in_schema=runtime.research_enabled)
 def debug_config() -> dict[str, Any]:
     return {
         "frontend": str(FRONTEND_DIR),

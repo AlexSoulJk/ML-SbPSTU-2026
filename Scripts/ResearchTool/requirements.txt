@@ -1,18 +1,4 @@
-fastapi>=0.116
-uvicorn[standard]>=0.35
-pydantic>=2.11
-requests>=2.32
-numpy>=2.0
-shapely>=2.0
-pyproj>=3.7
-scikit-image>=0.25
-scipy>=1.14
-sqlalchemy>=2.0
-rasterio>=1.4
-pillow>=10.0
-python-multipart>=0.0.9
-joblib>=1.4
-scikit-learn>=1.5
+-r requirements-common.txt
 xgboost>=2.1
 torch>=2.4
 open_clip_torch>=2.26
