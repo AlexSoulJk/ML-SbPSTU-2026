@@ -7,6 +7,7 @@ import tempfile
 import unittest
 import zipfile
 from collections import Counter, defaultdict
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -34,7 +35,10 @@ from backend.forest.bundle_service import (  # noqa: E402
     export_multipart_bundle,
     partition_bundle_downloads,
 )
-from backend.forest.hansen_service import hansen_tile_preview_payload  # noqa: E402
+from backend.forest.hansen_service import (  # noqa: E402
+    hansen_tile_preview_payload,
+    latest_hansen_payload,
+)
 from backend.forest.db_sync_service import apply_operation, compare_portable_tables  # noqa: E402
 from backend.forest.model_labeling_service import (  # noqa: E402
     DEFAULT_REMOTECLIP_VERSION,
@@ -1624,6 +1628,46 @@ class DataOperationsTest(unittest.TestCase):
                     run.run_id,
                     execution_id="first",
                 )
+                first_masks = list(
+                    self.db.scalars(
+                        select(HansenMask).where(HansenMask.sample_id == item.sample_id)
+                    )
+                )
+                usable_analysis_id = first_masks[0].analysis_id
+                stale_analysis = analysis(
+                    item.sample_id,
+                    "zz-stale-candidate-analysis",
+                    [{"year": 2020, "pixels": 200, "loss_area_ha": 20.0}],
+                    2020,
+                )
+                stale_analysis.analysis_area_type = "candidate_aoi"
+                stale_analysis.created_at = datetime(2099, 1, 1, tzinfo=timezone.utc)
+                self.db.add(stale_analysis)
+                self.db.add_all(
+                    [
+                        HansenMask(
+                            mask_id=f"stale-{mask_type}",
+                            sample_id=item.sample_id,
+                            analysis_id=stale_analysis.analysis_id,
+                            mask_type=mask_type,
+                            local_path=str(temp_path / "missing" / f"{mask_type}.tif"),
+                            bbox_json=candidate.aoi_bbox_json,
+                        )
+                        for mask_type in ("aoi_all_loss", "aoi_dominant_year")
+                    ]
+                )
+                self.db.commit()
+                for mask in first_masks:
+                    Path(mask.local_path).with_suffix(".png").unlink()
+
+                payload = latest_hansen_payload(self.db, item.sample_id)
+                self.assertIsNotNone(payload)
+                self.assertEqual(payload["analysis_id"], usable_analysis_id)
+                self.assertTrue(all(row["png_exists"] for row in payload["masks"]))
+                self.assertTrue(all(row["png_generated"] for row in payload["masks"]))
+
+                for mask in first_masks:
+                    Path(mask.local_path).with_suffix(".png").unlink()
                 second = generate_candidate_masks_for_run(
                     self.db,
                     run.run_id,
@@ -1646,8 +1690,10 @@ class DataOperationsTest(unittest.TestCase):
             self.assertEqual(second["created"], 0)
             self.assertEqual(second["reused"], 1)
             self.assertEqual(status, {"materialized": 1, "ready": 1, "pending": 0})
-            self.assertEqual(len(analyses), 1)
-            self.assertEqual(analyses[0].analysis_area_type, "candidate_aoi")
+            self.assertEqual(len(analyses), 2)
+            self.assertTrue(
+                all(row.analysis_area_type == "candidate_aoi" for row in analyses)
+            )
             self.assertEqual(
                 {mask.mask_type for mask in masks},
                 {"aoi_all_loss", "aoi_dominant_year"},
@@ -1656,7 +1702,11 @@ class DataOperationsTest(unittest.TestCase):
             self.assertIsNone(self.db.get(SampleEvent, event.event_id).source_analysis_id)
             self.assertEqual(self.db.get(EventReview, event.event_id).review_status, "DRAFT")
             self.assertIsNotNone(self.db.get(SampleEventDownload, "candidate-mask-link"))
-            for mask in masks:
+            generated_masks = [
+                mask for mask in masks if mask.analysis_id == usable_analysis_id
+            ]
+            self.assertEqual(len(generated_masks), 2)
+            for mask in generated_masks:
                 path = Path(mask.local_path)
                 if not path.is_absolute():
                     path = TOOL_ROOT.parents[1] / path

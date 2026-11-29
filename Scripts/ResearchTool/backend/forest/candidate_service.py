@@ -42,7 +42,9 @@ from .hansen_provider import (
 )
 from .hansen_service import (
     cache_url,
+    ensure_mask_png,
     loss_year_legend,
+    mask_tif_path,
     pixel_area_ha,
     rgba_binary,
     rgba_loss_year,
@@ -1159,10 +1161,7 @@ def _candidate_mask_ready_sample_ids(
             )
         )
     )
-    latest_by_sample: dict[str, HansenAnalysis] = {}
-    for analysis in analyses:
-        latest_by_sample.setdefault(analysis.sample_id, analysis)
-    analysis_ids = [analysis.analysis_id for analysis in latest_by_sample.values()]
+    analysis_ids = [analysis.analysis_id for analysis in analyses]
     masks = list(
         db.scalars(select(HansenMask).where(HansenMask.analysis_id.in_(analysis_ids)))
     ) if analysis_ids else []
@@ -1171,14 +1170,19 @@ def _candidate_mask_ready_sample_ids(
         masks_by_analysis[mask.analysis_id][mask.mask_type] = mask
 
     ready: set[str] = set()
-    for sample_id, analysis in latest_by_sample.items():
+    for analysis in analyses:
+        sample_id = analysis.sample_id
+        if sample_id in ready:
+            continue
         by_type = masks_by_analysis.get(analysis.analysis_id, {})
         if not CANDIDATE_MASK_TYPES.issubset(by_type):
             continue
         files_ready = True
         for mask_type in CANDIDATE_MASK_TYPES:
-            tif_path = resolve_storage_path(by_type[mask_type].local_path)
-            if not tif_path.exists() or not tif_path.with_suffix(".png").exists():
+            mask = by_type[mask_type]
+            tif_path = mask_tif_path(mask)
+            png_path, _, _ = ensure_mask_png(mask)
+            if not tif_path.exists() or not png_path.exists():
                 files_ready = False
                 break
         if files_ready:

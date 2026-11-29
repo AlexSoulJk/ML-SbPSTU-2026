@@ -28,6 +28,13 @@ from .candidate_service import (
     reject_candidates,
     restore_exclusion,
 )
+from .candidate_pipeline_v2 import (
+    build_candidate_pipeline_plan,
+    candidate_preparation_run_payload,
+    list_candidate_preparation_runs,
+    materialize_candidate_pipeline_plan,
+    pipeline_sample_payload,
+)
 from .bundle_service import (
     bundle_candidates,
     bundle_plan,
@@ -56,6 +63,12 @@ from .event_service import (
     upsert_event_download_link,
 )
 from .event_review_service import configured_annotator_name, save_event_review
+from .pipeline_review_service import (
+    expert_partition_history_payload,
+    save_expert_partition,
+    save_prepared_event_merge_review,
+    save_prepared_event_review,
+)
 from .import_service import import_file
 from .jobs import jobs
 from .model_labeling_service import (
@@ -282,6 +295,47 @@ class EventReviewRequest(BaseModel):
     reason_codes: list[str] | None = None
     notes: str | None = None
     actor_name: str | None = Field(default=None, max_length=255)
+
+
+class CandidatePipelinePlanRequest(BaseModel):
+    source_candidate_run_id: str | None = Field(default=None, max_length=64)
+    sample_ids: list[str] = Field(default_factory=list)
+    limit_samples: int | None = Field(default=None, ge=1, le=10000)
+
+
+class CandidatePipelineMaterializeRequest(CandidatePipelinePlanRequest):
+    report_path: str | None = None
+
+
+class PreparedEventReviewRequest(BaseModel):
+    review_status: str
+    event_class: str | None = None
+    accepted_label_id: str | None = None
+    reason_codes: list[str] = Field(default_factory=list)
+    reason_text: str | None = None
+    comment: str | None = None
+    reviewer_name: str | None = Field(default=None, max_length=255)
+
+
+class PreparedEventMergeReviewRequest(BaseModel):
+    merge_status: str
+    partition_id: str | None = None
+    reason_codes: list[str] = Field(default_factory=list)
+    reason_text: str | None = None
+    comment: str | None = None
+    reviewer_name: str | None = Field(default=None, max_length=255)
+
+
+class ExpertPartitionGroupRequest(BaseModel):
+    source_event_ids: list[str] = Field(default_factory=list)
+    dominant_year: int | None = None
+
+
+class ExpertPartitionRequest(BaseModel):
+    groups: list[ExpertPartitionGroupRequest] = Field(default_factory=list)
+    reviewer_name: str = Field(min_length=1, max_length=255)
+    comment: str | None = None
+    supersedes_partition_id: str | None = None
 
 
 class ModelLabelingPlanRequest(BaseModel):
@@ -1486,6 +1540,162 @@ def save_sample_event_review(
         message = str(exc)
         status_code = 404 if message.startswith("Event not found") else 400
         raise HTTPException(status_code=status_code, detail=message) from exc
+
+
+@router.post("/pipeline-v2/plan")
+def candidate_pipeline_v2_plan(
+    request: CandidatePipelinePlanRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        return build_candidate_pipeline_plan(
+            db,
+            source_candidate_run_id=request.source_candidate_run_id,
+            sample_ids=request.sample_ids,
+            limit_samples=request.limit_samples,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/pipeline-v2/materialize")
+def materialize_candidate_pipeline_v2(
+    request: CandidatePipelineMaterializeRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        plan = build_candidate_pipeline_plan(
+            db,
+            source_candidate_run_id=request.source_candidate_run_id,
+            sample_ids=request.sample_ids,
+            limit_samples=request.limit_samples,
+        )
+        return materialize_candidate_pipeline_plan(
+            db,
+            plan,
+            report_path=request.report_path,
+        )
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/pipeline-v2/runs")
+def candidate_pipeline_v2_runs(
+    limit: int = Query(default=25, ge=1, le=100),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return {"items": list_candidate_preparation_runs(db, limit=limit)}
+
+
+@router.get("/pipeline-v2/runs/{run_id}")
+def candidate_pipeline_v2_run(
+    run_id: str,
+    limit: int = Query(default=500, ge=1, le=5000),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        return candidate_preparation_run_payload(db, run_id, limit=limit)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/pipeline-v2/runs/{run_id}/samples/{sample_id}")
+def candidate_pipeline_v2_sample(
+    run_id: str,
+    sample_id: str,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        return pipeline_sample_payload(db, run_id, sample_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.put("/pipeline-v2/prepared-events/{prepared_event_id}/review")
+def save_candidate_pipeline_v2_review(
+    prepared_event_id: str,
+    request: PreparedEventReviewRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        return save_prepared_event_review(
+            db,
+            prepared_event_id,
+            review_status=request.review_status,
+            event_class=request.event_class,
+            accepted_label_id=request.accepted_label_id,
+            reason_codes=request.reason_codes,
+            reason_text=request.reason_text,
+            comment=request.comment,
+            reviewer_name=request.reviewer_name,
+        )
+    except ValueError as exc:
+        db.rollback()
+        message = str(exc)
+        status_code = 404 if message.startswith("PreparedEvent not found") else 400
+        raise HTTPException(status_code=status_code, detail=message) from exc
+
+
+@router.put("/pipeline-v2/prepared-events/{prepared_event_id}/merge-review")
+def save_candidate_pipeline_v2_merge_review(
+    prepared_event_id: str,
+    request: PreparedEventMergeReviewRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        return save_prepared_event_merge_review(
+            db,
+            prepared_event_id,
+            merge_status=request.merge_status,
+            partition_id=request.partition_id,
+            reason_codes=request.reason_codes,
+            reason_text=request.reason_text,
+            comment=request.comment,
+            reviewer_name=request.reviewer_name,
+        )
+    except ValueError as exc:
+        db.rollback()
+        message = str(exc)
+        status_code = 404 if message.startswith("PreparedEvent not found") else 400
+        raise HTTPException(status_code=status_code, detail=message) from exc
+
+
+@router.post("/pipeline-v2/runs/{run_id}/samples/{sample_id}/expert-partitions")
+def save_candidate_pipeline_v2_partition(
+    run_id: str,
+    sample_id: str,
+    request: ExpertPartitionRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        return save_expert_partition(
+            db,
+            run_id,
+            sample_id,
+            groups=[
+                {
+                    "source_event_ids": group.source_event_ids,
+                    "dominant_year": group.dominant_year,
+                }
+                for group in request.groups
+            ],
+            reviewer_name=request.reviewer_name,
+            comment=request.comment,
+            supersedes_partition_id=request.supersedes_partition_id,
+        )
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/pipeline-v2/runs/{run_id}/samples/{sample_id}/expert-partitions")
+def candidate_pipeline_v2_partition_history(
+    run_id: str,
+    sample_id: str,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return {"items": expert_partition_history_payload(db, run_id, sample_id)}
 
 
 def export_row(sample: Sample) -> dict[str, Any]:

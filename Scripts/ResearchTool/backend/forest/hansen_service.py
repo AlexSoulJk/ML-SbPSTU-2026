@@ -350,13 +350,45 @@ def mask_tif_path(mask: HansenMask) -> Path:
     return stored_path
 
 
-def mask_png_payload(mask: HansenMask) -> dict[str, Any]:
+def ensure_mask_png(mask: HansenMask) -> tuple[Path, bool, str | None]:
+    """Return a usable derived PNG, rebuilding it from the mask TIFF when needed."""
     tif_path = mask_tif_path(mask)
     png_path = tif_path.with_suffix(".png")
+    if png_path.exists():
+        return png_path, False, None
+    if not tif_path.exists():
+        return png_path, False, "HANSEN_MASK_TIFF_MISSING"
+
+    temporary_png = png_path.with_name(
+        f".{png_path.stem}.{uuid.uuid4().hex}.tmp.png"
+    )
+    try:
+        with rasterio.open(tif_path) as dataset:
+            data = dataset.read(1)
+        if mask.mask_type in {"all_loss", "aoi_all_loss"}:
+            rgba = rgba_loss_year(data)
+        elif mask.mask_type in {"dominant_year", "aoi_dominant_year"}:
+            rgba = rgba_binary(data > 0, (220, 70, 45))
+        elif mask.mask_type in {"treecover2000", "aoi_treecover2000"}:
+            rgba = rgba_treecover(data)
+        else:
+            return png_path, False, f"UNSUPPORTED_HANSEN_MASK_TYPE:{mask.mask_type}"
+        write_png(temporary_png, rgba)
+        temporary_png.replace(png_path)
+        return png_path, True, None
+    except Exception as exc:  # Keep a missing preview from breaking sample details.
+        temporary_png.unlink(missing_ok=True)
+        return png_path, False, f"{type(exc).__name__}:{str(exc)[:200]}"
+
+
+def mask_png_payload(mask: HansenMask) -> dict[str, Any]:
+    png_path, generated, error = ensure_mask_png(mask)
     png_exists = png_path.exists()
     return {
         "png_url": cache_url(png_path) if png_exists else None,
         "png_exists": png_exists,
+        "png_generated": generated,
+        "png_error": error,
     }
 
 
@@ -450,18 +482,40 @@ def read_masked_layer(path: str, geometry_lonlat: dict[str, Any]) -> tuple[np.nd
 
 
 def latest_hansen_payload(db: Session, sample_id: str) -> dict[str, Any] | None:
-    analysis = db.scalar(
-        select(HansenAnalysis)
-        .where(HansenAnalysis.sample_id == sample_id)
-        .order_by(HansenAnalysis.created_at.desc())
-        .limit(1)
+    analyses = list(
+        db.scalars(
+            select(HansenAnalysis)
+            .where(HansenAnalysis.sample_id == sample_id)
+            .order_by(HansenAnalysis.created_at.desc(), HansenAnalysis.analysis_id.desc())
+        )
     )
-    if analysis is None:
+    if not analyses:
         return None
 
-    masks = list(
-        db.scalars(select(HansenMask).where(HansenMask.analysis_id == analysis.analysis_id))
-    )
+    analysis = analyses[0]
+    masks: list[HansenMask] = []
+    for candidate in analyses:
+        candidate_masks = list(
+            db.scalars(
+                select(HansenMask).where(HansenMask.analysis_id == candidate.analysis_id)
+            )
+        )
+        has_usable_loss_mask = any(
+            mask.mask_type
+            in {"all_loss", "aoi_all_loss", "dominant_year", "aoi_dominant_year"}
+            and mask_tif_path(mask).exists()
+            for mask in candidate_masks
+        )
+        if has_usable_loss_mask:
+            analysis = candidate
+            masks = candidate_masks
+            break
+    if not masks:
+        masks = list(
+            db.scalars(
+                select(HansenMask).where(HansenMask.analysis_id == analysis.analysis_id)
+            )
+        )
     mask_payloads = []
     for mask in masks:
         png_payload = mask_png_payload(mask)

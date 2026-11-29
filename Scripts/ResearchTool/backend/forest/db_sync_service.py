@@ -14,15 +14,33 @@ from sqlalchemy.orm import Session
 
 from ..config import FOREST_DATA_DIR, FOREST_HANSEN_CACHE_DIR, FOREST_STATE_DB_PATH, PROJECT_ROOT, TOOL_ROOT
 from .models import (
+    CandidatePreparationRun,
     DerivedPreview,
+    EventEligibilityAssessment,
     EventLabel,
     EventReview,
+    EventReviewReason,
+    EventReviewRevision,
+    ExpertEventPartition,
+    ExpertEventPartitionGroup,
+    ExpertEventPartitionMember,
     HansenCandidate,
     HansenCandidateExclusion,
     HansenCandidateRun,
     HansenCandidateRunItem,
     LabelRun,
     ManualValidation,
+    InferenceExecution,
+    InferenceExecutionLabelRun,
+    PreparedEvent,
+    PreparedEventLabel,
+    PreparedEventMember,
+    PreparedEventMergeReview,
+    PreparedEventMergeReviewReason,
+    PreparedEventMergeReviewRevision,
+    PreparedEventReview,
+    PreparedEventReviewReason,
+    PreparedEventReviewRevision,
     Sample,
     SampleStatus,
     SentinelDownload,
@@ -55,6 +73,24 @@ REQUIRED_TABLES = {
     "forest_label_runs",
     "forest_event_labels",
     "forest_event_reviews",
+    "forest_event_review_reasons",
+    "forest_event_review_revisions",
+    "forest_candidate_preparation_runs",
+    "forest_prepared_events",
+    "forest_prepared_event_members",
+    "forest_event_eligibility_assessments",
+    "forest_inference_executions",
+    "forest_inference_execution_label_runs",
+    "forest_prepared_event_labels",
+    "forest_prepared_event_reviews",
+    "forest_prepared_event_review_reasons",
+    "forest_prepared_event_review_revisions",
+    "forest_expert_event_partitions",
+    "forest_expert_event_partition_groups",
+    "forest_expert_event_partition_members",
+    "forest_prepared_event_merge_reviews",
+    "forest_prepared_event_merge_review_reasons",
+    "forest_prepared_event_merge_review_revisions",
 }
 
 PORTABLE_TABLE_SPECS = (
@@ -99,6 +135,114 @@ PORTABLE_TABLE_SPECS = (
         "forest_event_reviews",
         EventReview,
         ("event_id",),
+    ),
+    (
+        "event_review_reasons",
+        "forest_event_review_reasons",
+        EventReviewReason,
+        ("event_id", "reason_code"),
+    ),
+    (
+        "event_review_revisions",
+        "forest_event_review_revisions",
+        EventReviewRevision,
+        ("revision_id",),
+    ),
+    (
+        "candidate_preparation_runs",
+        "forest_candidate_preparation_runs",
+        CandidatePreparationRun,
+        ("run_id",),
+    ),
+    (
+        "prepared_events",
+        "forest_prepared_events",
+        PreparedEvent,
+        ("prepared_event_id",),
+    ),
+    (
+        "prepared_event_members",
+        "forest_prepared_event_members",
+        PreparedEventMember,
+        ("member_id",),
+    ),
+    (
+        "event_eligibility_assessments",
+        "forest_event_eligibility_assessments",
+        EventEligibilityAssessment,
+        ("assessment_id",),
+    ),
+    (
+        "inference_executions",
+        "forest_inference_executions",
+        InferenceExecution,
+        ("execution_id",),
+    ),
+    (
+        "inference_execution_label_runs",
+        "forest_inference_execution_label_runs",
+        InferenceExecutionLabelRun,
+        ("id",),
+    ),
+    (
+        "prepared_event_labels",
+        "forest_prepared_event_labels",
+        PreparedEventLabel,
+        ("label_id",),
+    ),
+    (
+        "prepared_event_reviews",
+        "forest_prepared_event_reviews",
+        PreparedEventReview,
+        ("prepared_event_id",),
+    ),
+    (
+        "prepared_event_review_reasons",
+        "forest_prepared_event_review_reasons",
+        PreparedEventReviewReason,
+        ("prepared_event_id", "reason_code"),
+    ),
+    (
+        "prepared_event_review_revisions",
+        "forest_prepared_event_review_revisions",
+        PreparedEventReviewRevision,
+        ("revision_id",),
+    ),
+    (
+        "expert_event_partitions",
+        "forest_expert_event_partitions",
+        ExpertEventPartition,
+        ("partition_id",),
+    ),
+    (
+        "expert_event_partition_groups",
+        "forest_expert_event_partition_groups",
+        ExpertEventPartitionGroup,
+        ("partition_group_id",),
+    ),
+    (
+        "expert_event_partition_members",
+        "forest_expert_event_partition_members",
+        ExpertEventPartitionMember,
+        ("id",),
+    ),
+    (
+        "prepared_event_merge_reviews",
+        "forest_prepared_event_merge_reviews",
+        PreparedEventMergeReview,
+        ("prepared_event_id",),
+    ),
+    (
+        "prepared_event_merge_review_reasons",
+        "forest_prepared_event_merge_review_reasons",
+        PreparedEventMergeReviewReason,
+        ("prepared_event_id", "reason_code"),
+    ),
+    (
+        "prepared_event_merge_review_revisions",
+        "forest_prepared_event_merge_review_revisions",
+        PreparedEventMergeReviewRevision,
+        ("revision_id",),
     ),
 )
 
@@ -453,7 +597,7 @@ PORTABLE_AUDIT_COLUMNS = {
     "excluded_at",
     "restored_at",
 }
-PORTABLE_PATH_COLUMNS = {"artifact_path", "model_artifact_path"}
+PORTABLE_PATH_COLUMNS = {"artifact_path", "model_artifact_path", "report_path"}
 
 
 def portable_row_key(row: dict[str, Any], key_columns: tuple[str, ...]) -> str:
@@ -494,6 +638,12 @@ def portable_incoming_rows(
 def portable_values_equal(column: str, left: Any, right: Any) -> bool:
     if column.endswith("_json"):
         return normalized_json_value(left) == normalized_json_value(right)
+    if column.endswith("_at"):
+        left_text = text_or_none(left)
+        right_text = text_or_none(right)
+        if left_text is None or right_text is None:
+            return left_text == right_text
+        return left_text.replace(" ", "T", 1) == right_text.replace(" ", "T", 1)
     if column.startswith("is_") or column.startswith("has_"):
         return bool_value(left) == bool_value(right)
     if isinstance(left, (float, int)) or isinstance(right, (float, int)):
