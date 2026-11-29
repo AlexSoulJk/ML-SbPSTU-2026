@@ -23,7 +23,7 @@ from backend.forest.ml.train_hansen import (
 )
 from backend.config import FOREST_MODELS_DIR
 
-GROUP_COL = "hansen_event_year"
+GROUP_COL ="sample_id"
 
 GROUPS = {
     "CHG (все 10)": [
