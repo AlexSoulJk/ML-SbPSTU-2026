@@ -1,0 +1,8 @@
+-r requirements-common.txt
+# Match the saved v2 classifier environment, using the official CPU-only XGBoost.
+# https://xgboost.readthedocs.io/en/latest/install.html#minimal-installation-cpu-only
+numpy==2.4.6
+scikit-learn==1.9.1
+xgboost-cpu==3.2.0
+torch>=2.4
+open_clip_torch>=2.26

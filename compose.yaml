@@ -1,0 +1,36 @@
+services:
+  forest-user:
+    build:
+      context: .
+      dockerfile: Scripts/ResearchTool/Dockerfile
+    ports:
+      - "127.0.0.1:${FOREST_USER_PORT:-8080}:8000"
+    environment:
+      RESEARCH_TOOL_PROFILE: user
+      CDSE_SH_CLIENT_ID: ${CDSE_SH_CLIENT_ID:-}
+      CDSE_SH_CLIENT_SECRET: ${CDSE_SH_CLIENT_SECRET:-}
+      CDSE_USE_ENV_PROXY: "0"
+    volumes:
+      - forest-user-history:/data/user
+      - forest-user-cache:/data/cache
+      - type: bind
+        source: ./Scripts/ResearchTool/Data/forest/models
+        target: /resources/models
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./Scripts/ResearchTool/Data/cache/forest/hansen/GFC-2025-v1.13/lossyear
+        target: /resources/hansen
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./checkpoints/models--chendelong--RemoteCLIP/snapshots/bf1d8a3ccf2ddbf7c875705e46373bfe542bce38
+        target: /resources/checkpoints
+        read_only: true
+        bind:
+          create_host_path: false
+volumes:
+  forest-user-history:
+  forest-user-cache:

@@ -118,27 +118,9 @@ function clearGeometryLayers() {
 }
 
 function initMap() {
-  state.map = L.map("map", { zoomControl: true }).setView([56.02, 50.33], 10);
-
-  state.map.createPane("rasterPane");
-  state.map.getPane("rasterPane").style.zIndex = 300;
-  state.map.createPane("aoiPane");
-  state.map.getPane("aoiPane").style.zIndex = 430;
-  state.map.createPane("boundaryPane");
-  state.map.getPane("boundaryPane").style.zIndex = 500;
-  state.map.createPane("centerlinePane");
-  state.map.getPane("centerlinePane").style.zIndex = 510;
-  state.map.createPane("segmentPane");
-  state.map.getPane("segmentPane").style.zIndex = 520;
-
-  const osm = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    maxZoom: 19,
-    attribution: "&copy; OpenStreetMap",
-  });
-  const blank = L.layerGroup();
-
-  state.baseLayers = { osm, blank };
-  osm.addTo(state.map);
+  const shell = window.forestMapShell.create("map");
+  state.map = shell.map;
+  state.baseLayers = shell.baseLayers;
   refreshMapLayout();
 }
 

@@ -4,6 +4,7 @@
 __pycache__/
 *.pyc
 Scripts/ResearchTool/Data/cache/
+Scripts/ResearchTool/Data/user/
 Scripts/ResearchTool/Data/processed/
 Scripts/ResearchTool/Data/*.log
 Specs
